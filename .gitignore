@@ -1,0 +1,39 @@
+# Entorno y variables locales
+.env
+.env.*
+!.env.example
+
+# Entornos virtuales de Python
+.venv/
+venv/
+env/
+
+# Cachés y archivos compilados de Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Bases de datos locales
+*.db
+*.sqlite3
+
+# Archivos temporales y de registro
+*.log
+*.tmp
+*.bak
+
+# Configuración local de editores e IDE
+.vscode/
+.idea/
+*.code-workspace
+
+# Archivos del sistema operativo
+.DS_Store
+Thumbs.db
+
+# Backend local temporal de Gestión de Usuarios
+Gestion_Usuarios backend/
+

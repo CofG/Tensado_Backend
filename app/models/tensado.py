@@ -60,7 +60,7 @@ class Solicitud(Base):
     cantidad_tensados = Column(Integer, nullable=False, default=0, server_default="0")
     cantidad_arrioste = Column(Integer, nullable=False, default=0, server_default="0")
     cantidad_pernos = Column(Integer, nullable=False, default=0, server_default="0")
-    nomenclaturas = Column(JSON, nullable=False, default=list, server_default="'[]'")
+    nomenclaturas = Column(JSON(none_as_null=True), nullable=False, default=list, server_default="'[]'")
     estado = Column(String(20), nullable=False, default="PENDIENTE", server_default="PENDIENTE")
     observaciones_solicitante = Column(Unicode(1000))
     observaciones_administrador = Column(Unicode(1000))
@@ -89,5 +89,24 @@ class LogTensado(Base):
     estado_anterior = Column(String(20))
     estado_nuevo = Column(String(20))
     detalle = Column(Text)
-    datos_adicionales = Column(JSON)
+    datos_adicionales = Column(JSON(none_as_null=True))
     created_at = Column(DateTime, nullable=False, server_default=func.sysdatetime())
+
+
+class ClientePerfil(Base):
+    __tablename__ = "cliente_perfiles"
+    __table_args__ = {"schema": "tensado"}
+
+    usuario_id = Column(Integer, ForeignKey("dbo.usuarios.usuario_id"), primary_key=True)
+    empresa = Column(Unicode(200), nullable=False)
+    created_at = Column(DateTime, nullable=False, server_default=func.sysdatetime())
+    updated_at = Column(DateTime, nullable=False, server_default=func.sysdatetime(), onupdate=func.sysdatetime())
+
+
+class NotificacionLectura(Base):
+    __tablename__ = "notificacion_lecturas"
+    __table_args__ = {"schema": "tensado"}
+
+    usuario_id = Column(Integer, ForeignKey("dbo.usuarios.usuario_id"), primary_key=True)
+    clave_notificacion = Column(Unicode(100), primary_key=True)
+    leida_at = Column(DateTime, nullable=False, server_default=func.sysdatetime())

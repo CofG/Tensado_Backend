@@ -2,11 +2,13 @@ from datetime import datetime
 
 from fastapi import HTTPException
 from sqlalchemy import func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from Sistema_Tensado.app.models.tensado import LogTensado, Obra, ObraUsuario, Solicitud
+from Sistema_Tensado.app.models.tensado import ClientePerfil, LogTensado, NotificacionLectura, Obra, ObraUsuario, Solicitud
 from Sistema_Tensado.app.repositories.crm_repository import CrmNoDisponibleError, CrmRepository, OportunidadNoEncontradaError
 from Sistema_Tensado.app.repositories.gestion_usuarios_repository import GestionUsuariosNoDisponibleError, GestionUsuariosRepository
+from Sistema_Tensado.app.schemas.tensado import validar_tipo_elemento_unico
 
 
 TRANSICIONES_SOLICITUD = {
@@ -141,6 +143,9 @@ class TensadoService:
         cambios_auditoria = datos.model_dump(mode="json", exclude_unset=True)
         if not cambios:
             raise HTTPException(422, "Debe indicar al menos un campo a actualizar")
+        for campo in ("cantidad_tensados", "cantidad_arrioste", "cantidad_pernos", "nomenclaturas"):
+            if campo in cambios and cambios[campo] is None:
+                raise HTTPException(422, f"{campo} no puede ser nulo")
         if "nomenclaturas" in cambios:
             # Limpia espacios y evita códigos repetidos conservando el orden recibido.
             vistos: set[str] = set()
@@ -150,6 +155,15 @@ class TensadoService:
                 if codigo.strip() and not (codigo.strip() in vistos or vistos.add(codigo.strip()))
             ]
             cambios_auditoria["nomenclaturas"] = cambios["nomenclaturas"]
+        try:
+            validar_tipo_elemento_unico(
+                cantidad_tensados=cambios.get("cantidad_tensados", solicitud.cantidad_tensados),
+                cantidad_arrioste=cambios.get("cantidad_arrioste", solicitud.cantidad_arrioste),
+                cantidad_pernos=cambios.get("cantidad_pernos", solicitud.cantidad_pernos),
+                nomenclaturas=cambios.get("nomenclaturas", solicitud.nomenclaturas or []),
+            )
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
         for campo, valor in cambios.items():
             setattr(solicitud, campo, valor)
         cls.registrar_log(
@@ -192,3 +206,66 @@ class TensadoService:
         cls.registrar_log(db, entidad="SOLICITUD", entidad_id=solicitud.solicitud_id, obra_id=solicitud.obra_id, solicitud_id=solicitud.solicitud_id, usuario_id=usuario_id, accion=datos.estado, estado_anterior=anterior, estado_nuevo=datos.estado, detalle=datos.observaciones_administrador or datos.motivo_rechazo, datos_adicionales={"fecha_hora_confirmada": datos.fecha_hora_confirmada.isoformat() if datos.fecha_hora_confirmada else None})
         db.commit(); db.refresh(solicitud)
         return solicitud
+
+    @staticmethod
+    def mapear_empresas_por_usuario(db: Session, usuario_ids: set[int]) -> dict[int, str]:
+        if not usuario_ids:
+            return {}
+        filas = (
+            db.query(ClientePerfil.usuario_id, ClientePerfil.empresa)
+            .filter(ClientePerfil.usuario_id.in_(usuario_ids))
+            .all()
+        )
+        return {int(uid): empresa for uid, empresa in filas}
+
+    @staticmethod
+    def obtener_empresa_usuario(db: Session, usuario_id: int) -> ClientePerfil | None:
+        return db.get(ClientePerfil, usuario_id)
+
+    @staticmethod
+    def guardar_empresa_usuario(db: Session, usuario_id: int, empresa: str) -> ClientePerfil:
+        perfil = db.get(ClientePerfil, usuario_id)
+        if perfil is None:
+            perfil = ClientePerfil(usuario_id=usuario_id, empresa=empresa)
+            db.add(perfil)
+        else:
+            perfil.empresa = empresa
+        try:
+            db.commit()
+            db.refresh(perfil)
+            return perfil
+        except IntegrityError as exc:
+            db.rollback()
+            raise HTTPException(422, "El usuario indicado no existe en dbo.usuarios") from exc
+
+    @staticmethod
+    def listar_notificaciones_leidas(db: Session, usuario_id: int) -> list[str]:
+        filas = (
+            db.query(NotificacionLectura.clave_notificacion)
+            .filter(NotificacionLectura.usuario_id == usuario_id)
+            .order_by(NotificacionLectura.leida_at.desc(), NotificacionLectura.clave_notificacion.asc())
+            .all()
+        )
+        return [clave for (clave,) in filas]
+
+    @classmethod
+    def marcar_notificaciones_leidas(cls, db: Session, usuario_id: int, claves: list[str]) -> list[str]:
+        existentes = {
+            clave
+            for (clave,) in db.query(NotificacionLectura.clave_notificacion)
+            .filter(
+                NotificacionLectura.usuario_id == usuario_id,
+                NotificacionLectura.clave_notificacion.in_(claves),
+            )
+            .all()
+        }
+        nuevas = [clave for clave in claves if clave not in existentes]
+        for clave in nuevas:
+            db.add(NotificacionLectura(usuario_id=usuario_id, clave_notificacion=clave))
+        if nuevas:
+            try:
+                db.commit()
+            except IntegrityError as exc:
+                db.rollback()
+                raise HTTPException(422, "El usuario indicado no existe en dbo.usuarios") from exc
+        return cls.listar_notificaciones_leidas(db, usuario_id)

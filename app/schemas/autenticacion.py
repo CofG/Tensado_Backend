@@ -7,3 +7,4 @@ class PerfilUsuarioRespuesta(BaseModel):
     nombre: str
     email: str
     activo: bool
+    empresa: str | None = None

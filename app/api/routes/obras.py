@@ -37,13 +37,22 @@ def actualizar(obra_id: int, datos: ObraActualizar, db: Session = Depends(get_db
 @router.get("/{obra_id}/usuarios", response_model=list[ObraUsuarioRespuesta])
 def listar_usuarios(obra_id: int, db: Session = Depends(get_db), usuario: UsuarioCentral = Depends(usuario_actual)):
     TensadoService.obtener_obra_accesible(db, obra_id, usuario.usuario_id)
-    return db.query(ObraUsuario).filter_by(obra_id=obra_id).order_by(ObraUsuario.usuario_id).all()
+    asignaciones = db.query(ObraUsuario).filter_by(obra_id=obra_id).order_by(ObraUsuario.usuario_id).all()
+    empresas = TensadoService.mapear_empresas_por_usuario(db, {a.usuario_id for a in asignaciones})
+    return [
+        ObraUsuarioRespuesta.model_validate(a).model_copy(update={"empresa": empresas.get(a.usuario_id)})
+        for a in asignaciones
+    ]
 
 
 @router.post("/{obra_id}/usuarios", response_model=ObraUsuarioRespuesta, status_code=status.HTTP_201_CREATED)
 def asignar_usuario(obra_id: int, datos: ObraUsuarioCrear, db: Session = Depends(get_db), usuario: UsuarioCentral = Depends(usuario_actual)):
     TensadoService.obtener_obra_accesible(db, obra_id, usuario.usuario_id)
-    return TensadoService.asignar_usuario(db, obra_id, datos.usuario_id, usuario.usuario_id, usuario.token)
+    asignacion = TensadoService.asignar_usuario(db, obra_id, datos.usuario_id, usuario.usuario_id, usuario.token)
+    perfil = TensadoService.obtener_empresa_usuario(db, asignacion.usuario_id)
+    return ObraUsuarioRespuesta.model_validate(asignacion).model_copy(
+        update={"empresa": perfil.empresa if perfil else None}
+    )
 
 
 @router.delete("/{obra_id}/usuarios/{obra_usuario_id}", response_model=ObraUsuarioRespuesta)
@@ -52,4 +61,8 @@ def retirar_usuario(obra_id: int, obra_usuario_id: int, db: Session = Depends(ge
     asignacion = db.query(ObraUsuario).filter_by(obra_id=obra_id, obra_usuario_id=obra_usuario_id).first()
     if asignacion is None:
         raise HTTPException(404, "Asignación no encontrada")
-    return TensadoService.retirar_usuario(db, asignacion, usuario.usuario_id)
+    asignacion = TensadoService.retirar_usuario(db, asignacion, usuario.usuario_id)
+    perfil = TensadoService.obtener_empresa_usuario(db, asignacion.usuario_id)
+    return ObraUsuarioRespuesta.model_validate(asignacion).model_copy(
+        update={"empresa": perfil.empresa if perfil else None}
+    )
